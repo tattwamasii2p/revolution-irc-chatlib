@@ -4,7 +4,7 @@ apply plugin: 'java'
 sourceCompatibility = 1.8
 
 dependencies {
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.8.1'
+    //testImplementation 'org.junit.jupiter:junit-jupiter:5.8.1'
 }
 
 test {
@@ -16,7 +16,7 @@ publishing {
         maven(MavenPublication) {
             groupId = 'com.github.mcmrarm'
             artifactId = 'chatlib'
-            version = 'master-SNAPSHOT'
+            version = 'hypn1.0.001-master-SNAPSHOT'
 
             from components.java
         }

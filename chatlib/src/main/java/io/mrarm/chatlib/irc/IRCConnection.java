@@ -16,24 +16,32 @@ import io.mrarm.chatlib.util.SettableFuture;
 import io.mrarm.chatlib.util.SimpleRequestExecutor;
 
 import javax.net.ssl.*;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.Charset;
 import java.util.*;
 import java.util.concurrent.Future;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public class IRCConnection extends ServerConnectionApi {
+    private static final Logger LOGGER = Logger.getLogger(IRCConnection.class.getName());
 
     private static final MessageCommandHandler selfMessageHandler = new MessageCommandHandler();
 
     private static final String[] AUTH_COMMAND_PREFIXES = new String[] { "PASS ", "OPER", "PRIVMSG NickServ :IDENTIFY ",
             "NICKSERV IDENTIFY " };
 
-    private Charset charset;
+    private Charset charset_;
     private Socket socket;
-    private InputStream socketInputStream;
+    private InputStream socketInputStream_;
+    private BufferedReader socketBufferedReader;
     private OutputStream socketOutputStream;
     private MessageHandler inputHandler;
     private ResponseCallback<Void> connectCallback;
@@ -51,7 +59,7 @@ public class IRCConnection extends ServerConnectionApi {
 
     private void sendCommandRaw(String string, boolean flush) throws IOException {
         synchronized (socketOutputStream) {
-            byte[] data = (string + "\r\n").getBytes(charset);
+            byte[] data = (string + "\r\n").getBytes(charset_);
             if (data.length > 512)
                 throw new IOException("Too long message");
             socketOutputStream.write(data);
@@ -93,22 +101,7 @@ public class IRCConnection extends ServerConnectionApi {
     }
 
     private String readCommand() throws IOException {
-        byte[] buf = new byte[1024];
-        int i, v;
-        for (i = 0; i < 1024; i++) {
-            v = socketInputStream.read();
-            if (v == -1)
-                throw new IOException("read() returned -1");
-            if (v == '\n' || v == '\r') {
-                if (i == 0) {
-                    --i;
-                    continue;
-                }
-                break;
-            }
-            buf[i] = (byte) v;
-        }
-        return new String(buf, 0, i, charset);
+        return socketBufferedReader.readLine();
     }
 
     private void handleInput() {
@@ -124,16 +117,12 @@ public class IRCConnection extends ServerConnectionApi {
                 }
             }
         } catch (IOException e) {
-            e.printStackTrace();
-            socketInputStream = null;
-            synchronized (socketOutputStream) {
-                socketOutputStream = null;
-            }
+            LOGGER.log(Level.INFO, "", e);
+            disconnect(true);
             getServerConnectionData().addLocalMessageToAllChannels(new MessageInfo(null, new Date(), null, MessageInfo.MessageType.DISCONNECT_WARNING));
             getServerConnectionData().getServerStatusData().addMessage(new StatusMessageInfo(null, new Date(), StatusMessageInfo.MessageType.DISCONNECT_WARNING, null));
             getServerConnectionData().getCommandHandlerList().notifyDisconnected();
             synchronized (this) {
-                socket = null;
                 if (connectErrorCallback != null)
                     connectErrorCallback.onError(e);
             }
@@ -175,8 +164,16 @@ public class IRCConnection extends ServerConnectionApi {
         if (socket != null) {
             if (cleanly) {
                 try {
-                    if (socketInputStream != null)
-                        socketInputStream.close();
+                    if (socketBufferedReader != null)
+                        socketBufferedReader.close();
+                } catch (IOException ignored) {
+                }
+                try {
+                    if (socketInputStream_ != null)
+                        socketInputStream_.close();
+                } catch (IOException ignored) {
+                }
+                try {
                     if (socketOutputStream != null)
                         socketOutputStream.close();
                 } catch (IOException ignored) {
@@ -358,7 +355,7 @@ public class IRCConnection extends ServerConnectionApi {
     private void connectSync(IRCConnectionRequest request) throws IOException {
         try {
             getServerConnectionData().reset();
-            charset = request.getCharset();
+            charset_ = request.getCharset();
             if (request.isUsingSSL()) {
                 socket = request.getSSLSocketFactory().createSocket(request.getServerIP(), request.getServerPort());
                 HostnameVerifier hostnameVerifier = request.getSSLHostnameVerifier();
@@ -372,26 +369,29 @@ public class IRCConnection extends ServerConnectionApi {
             } else {
                 socket = new Socket(request.getServerIP(), request.getServerPort());
             }
-            socketInputStream = socket.getInputStream();
+            socketInputStream_ = socket.getInputStream();
+            socketBufferedReader = new BufferedReader(new InputStreamReader(
+                    new BufferedInputStream(socketInputStream_, 1024*8), charset_),1024*8);
             socketOutputStream = socket.getOutputStream();
             sendCommand(false, "CAP", false, "LS", "302");
             if (request.getServerPass() != null)
                 sendCommand(false, "PASS", request.getServerPass().contains(" ") ||
-                        request.getServerPass().length() == 0 || request.getServerPass().startsWith(":"),
+                                request.getServerPass().isEmpty() || request.getServerPass().startsWith(":"),
                         request.getServerPass());
             connectRequestNick(request.getNickList(), 0);
             sendCommand("USER", true, request.getUser(), String.valueOf(request.getUserMode()), "*", request.getRealName());
-            System.out.println("Sent inital commands");
+            LOGGER.info("Sent initial commands");
         } catch (Throwable t) {
-            disconnect(false);
+            LOGGER.log(Level.INFO, "", t);
+            disconnect(true);
             socket = null;
-            socketInputStream = null;
+            socketInputStream_ = null;
             socketOutputStream = null;
             throw t;
         }
 
         Thread thread = new Thread(this::handleInput);
-        thread.setName("IRC Connection Handler");
+        thread.setName("IRCConnHandleInput");
         thread.start();
     }
 
