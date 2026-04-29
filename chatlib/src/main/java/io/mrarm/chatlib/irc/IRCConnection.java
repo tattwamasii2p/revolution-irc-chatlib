@@ -109,6 +109,7 @@ public class IRCConnection extends ServerConnectionApi {
             while (true) {
                 String command = readCommand();
                 System.out.println("Got: " + command);
+                if (command == null) throw new InterruptedException("read null line from socket");
                 try {
                     inputHandler.handleLine(command);
                 } catch (InvalidMessageException e) {
@@ -116,19 +117,20 @@ public class IRCConnection extends ServerConnectionApi {
                             null, new Date(), StatusMessageInfo.MessageType.UNHANDLED_MESSAGE, command));
                 }
             }
-        } catch (IOException e) {
+        } catch (Throwable e) {
             LOGGER.log(Level.INFO, "", e);
             disconnect(true);
             getServerConnectionData().addLocalMessageToAllChannels(new MessageInfo(null, new Date(), null, MessageInfo.MessageType.DISCONNECT_WARNING));
-            getServerConnectionData().getServerStatusData().addMessage(new StatusMessageInfo(null, new Date(), StatusMessageInfo.MessageType.DISCONNECT_WARNING, null));
+            getServerConnectionData().getServerStatusData().addMessage(
+                    new StatusMessageInfo(null, new Date(), StatusMessageInfo.MessageType.DISCONNECT_WARNING, null));
             getServerConnectionData().getCommandHandlerList().notifyDisconnected();
             synchronized (this) {
                 if (connectErrorCallback != null)
-                    connectErrorCallback.onError(e);
+                    connectErrorCallback.onError(new RuntimeException(e));
             }
             synchronized (disconnectListeners) {
                 for (DisconnectListener listener : disconnectListeners) {
-                    listener.onDisconnected(this, e);
+                    listener.onDisconnected(this, new RuntimeException(e));
                 }
             }
         }
@@ -152,8 +154,8 @@ public class IRCConnection extends ServerConnectionApi {
                     };
                     connectSync(request);
                 }
-            } catch (Exception exception) {
-                errorCallback.onError(exception);
+            } catch (Throwable exception) {
+                errorCallback.onError(new RuntimeException(exception));
                 f.setExecutionException(exception);
             }
         });

@@ -16,7 +16,7 @@ publishing {
         maven(MavenPublication) {
             groupId = 'com.github.mcmrarm'
             artifactId = 'chatlib'
-            version = 'hypn1.0.001-master-SNAPSHOT'
+            version = 'hypn1.0.003-master-SNAPSHOT'
 
             from components.java
         }
