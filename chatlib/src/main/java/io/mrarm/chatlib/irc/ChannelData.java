@@ -2,12 +2,14 @@ package io.mrarm.chatlib.irc;
 
 import java.util.*;
 import java.util.concurrent.ExecutionException;
+import java.util.logging.Logger;
 
 import io.mrarm.chatlib.ChannelInfoListener;
 import io.mrarm.chatlib.dto.*;
 import io.mrarm.chatlib.irc.cap.Capability;
 
 public class ChannelData {
+    private static Logger logger = Logger.getLogger(ChannelData.class.getName());
 
     private ServerConnectionData connection;
     private String name;
@@ -32,12 +34,15 @@ public class ChannelData {
         ChannelDataStorage storage = connection.getChannelDataStorage();
         if (storage == null)
             return;
-        try {
-            ChannelDataStorage.StoredData data = storage.getOrCreateChannelData(getName()).get();
-            if (data != null)
-                loadFromStoredData(data);
-        } catch (InterruptedException | ExecutionException ignored) {
-        }
+        new Thread(() -> {
+            try {
+                ChannelDataStorage.StoredData data = storage.getOrCreateChannelData(getName()).get();
+                if (data != null)
+                    loadFromStoredData(data);
+            } catch (Throwable t) {
+                logger.throwing("","", t);
+            }
+        }).start();
     }
 
     public void loadFromStoredData(ChannelDataStorage.StoredData data) {
@@ -120,7 +125,7 @@ public class ChannelData {
             Map<UUID, String> nicks;
             try {
                 nicks = connection.getUserInfoApi().getUsersNicks(nickRequestList, null, null).get();
-            } catch (InterruptedException | ExecutionException e) {
+            } catch (Exception e) {
                 throw new RuntimeException("Failed to retrieve channel nick list", e);
             }
             for (Member member : members)
@@ -289,11 +294,7 @@ public class ChannelData {
     public void addMessage(MessageInfo message) {
         if (!connection.getMessageFilterList().filterMessage(connection, name, message))
             return;
-        try {
-            connection.getMessageStorageApi().addMessage(name, message, null, null).get();
-        } catch (ExecutionException | InterruptedException e) {
-            throw new RuntimeException(e);
-        }
+        connection.getMessageStorageApi().addMessage(name, message, null, null);
     }
 
     public void addMessage(MessageInfo.Builder message, Map<String, String> tags) {

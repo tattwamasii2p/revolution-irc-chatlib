@@ -1,5 +1,6 @@
 package io.mrarm.chatlib.irc.filters;
 
+import io.mrarm.chatlib.ResponseCallback;
 import io.mrarm.chatlib.dto.*;
 import io.mrarm.chatlib.irc.MessageFilter;
 import io.mrarm.chatlib.irc.ServerConnectionData;
@@ -9,7 +10,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutionException;
 
 public class ZNCPlaybackMessageFilter implements MessageFilter, BatchCapability.BatchListener {
 
@@ -40,47 +40,49 @@ public class ZNCPlaybackMessageFilter implements MessageFilter, BatchCapability.
         // stub
     }
 
-    private List<MessageInfo> getChannelMessageLog(ServerConnectionData connection, String channel, int count) {
-        try {
-            MessageList list = connection.getMessageStorageApi().getMessages(channel, count, messagesOnlyFilter, null, null, null).get();
-            return list.getMessages();
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
     @Override
-    public void onBatchEnd(ServerConnectionData connection, BatchInfo batch) {
+    public void onBatchEnd(final ServerConnectionData connection, BatchInfo batch) {
         passthru = true;
-        for (Map.Entry<String, List<MessageInfo>> entry : channelData.entrySet()) {
-            List<MessageInfo> currentMessages = getChannelMessageLog(connection, entry.getKey(), entry.getValue().size());
-            int i;
-            for (i = Math.min(entry.getValue().size(), currentMessages != null ? currentMessages.size() : 0); i >= 1; i--) {
-                boolean matched = true;
-                for (int j = 0; j < i; j++) {
-                    MessageInfo l = entry.getValue().get(j);
-                    MessageInfo r = currentMessages.get(currentMessages.size() - i + j);
-                    if (!l.getMessage().equals(r.getMessage()) || !l.getSender().getNick().equals(r.getSender().getNick())) {
-                        matched = false;
-                        break;
-                    }
-                }
-                if (matched)
-                    break;
-            }
-            for ( ; i < entry.getValue().size(); i++) {
-                MessageInfo message = entry.getValue().get(i);
-                if (!connection.getMessageFilterList().filterMessage(connection, entry.getKey(), message))
-                    return;
-                try {
-                    connection.getMessageStorageApi().addMessage(entry.getKey(), message, null, null).get();
-                } catch (ExecutionException | InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
-            }
+        for (final Map.Entry<String, List<MessageInfo>> entry : channelData.entrySet()) {
+            final String channel = entry.getKey();
+            final List<MessageInfo> batchMessages = entry.getValue();
+            connection.getMessageStorageApi().getMessages(channel, batchMessages.size(), messagesOnlyFilter, null,
+                    new ResponseCallback<MessageList>() {
+                        @Override
+                        public void onResponse(MessageList messageList) {
+                            processPlaybackBatch(connection, channel, batchMessages,
+                                    messageList != null ? messageList.getMessages() : null);
+                        }
+                    }, null);
         }
         passthru = false;
         channelData.clear();
+    }
+
+    private void processPlaybackBatch(ServerConnectionData connection, String channel,
+                                      List<MessageInfo> batchMessages, List<MessageInfo> currentMessages) {
+        int overlap;
+        int currentSize = currentMessages != null ? currentMessages.size() : 0;
+        for (overlap = Math.min(batchMessages.size(), currentSize); overlap >= 1; overlap--) {
+            boolean matched = true;
+            for (int j = 0; j < overlap; j++) {
+                MessageInfo l = batchMessages.get(j);
+                MessageInfo r = currentMessages.get(currentMessages.size() - overlap + j);
+                if (!l.getMessage().equals(r.getMessage()) ||
+                        !l.getSender().getNick().equals(r.getSender().getNick())) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched)
+                break;
+        }
+        for (int i = overlap; i < batchMessages.size(); i++) {
+            MessageInfo message = batchMessages.get(i);
+            if (!connection.getMessageFilterList().filterMessage(connection, channel, message))
+                return;
+            connection.getMessageStorageApi().addMessage(channel, message, null, null);
+        }
     }
 
     static {
